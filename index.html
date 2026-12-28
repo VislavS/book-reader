@@ -65,6 +65,17 @@ body[data-theme=dark] #pdfWrap canvas{-webkit-filter:invert(1) hue-rotate(180deg
 #tMeta{font-size:11px;color:var(--muted);margin-top:8px}
 #btnInstall{height:40px;padding:0 16px;font-size:15px;border:0;border-radius:6px;background:var(--acc);color:#fff;margin-top:12px}
 body[data-theme=dark] #btnInstall{color:#0b1520}
+/* buttons must never shrink below their text */
+.bar button,.bar label.btn,#pageBox,#pageNum,#pageLbl,#pageTot{flex:0 0 auto}
+#title{min-width:0}
+@media (max-width:640px){
+  .bar{padding:4px 3px}
+  .bar button,.bar label.btn{padding:0 9px;min-width:36px;margin:0 2px;font-size:14px}
+  #title{margin:0 4px;font-size:14px}
+  #pageBox{margin:0 4px;font-size:14px}
+  #pageNum{width:56px}
+  .lg{display:none}
+}
 /* hidden toolbars */
 body.hb #topbar,body.hb #botbar{display:none}
 body.hb #tpanel.pos-bottom,body.hb #tconf.pos-bottom{bottom:10px}
@@ -186,6 +197,7 @@ body[data-theme=dark] #settings .row button{color:#0b1520}
   <div class="hint">Keys are kept only in this browser (local storage).</div>
   <div id="boxInstall" style="display:none"><button type="button" id="btnInstall">Install app</button></div>
   <div class="hint" id="installHint"></div>
+  <div class="hint" id="diag"></div>
   <div class="row"><button type="button" id="sClose">Done</button></div>
 </div>
 
@@ -246,6 +258,13 @@ function ensurePdf(){
   },function(){pdfP=null;throw new Error('The PDF engine could not be loaded. Keep the "lib" folder next to index.html (or allow cdnjs.cloudflare.com).');});
   return pdfP;
 }
+function pdfDocOptions(data,safe){
+  var cdn='https://cdn.jsdelivr.net/npm/pdfjs-dist@2.16.105/',loc=function(p){return new URL(p,location.href).href;};
+  var o={data:data,cMapUrl:pdfLocal?loc('lib/cmaps/'):cdn+'cmaps/',cMapPacked:true,standardFontDataUrl:pdfLocal?loc('lib/standard_fonts/'):cdn+'standard_fonts/'};
+  if(safe){o.isOffscreenCanvasSupported=false;o.isEvalSupported=false;o.disableFontFace=true;}
+  return o;
+}
+function readBuf(f){return f.arrayBuffer?f.arrayBuffer():new Promise(function(res,rej){var r=new FileReader();r.onload=function(){res(r.result);};r.onerror=rej;r.readAsArrayBuffer(f);});}
 /* ---------- languages & settings ---------- */
 var LANGS=[['pl','Polish'],['en','English'],['de','German'],['fr','French'],['es','Spanish'],['it','Italian'],['pt','Portuguese'],['nl','Dutch'],['cs','Czech'],['sk','Slovak'],['uk','Ukrainian'],['ru','Russian'],['sv','Swedish'],['da','Danish'],['fi','Finnish'],['no','Norwegian'],['tr','Turkish'],['hu','Hungarian'],['ro','Romanian'],['bg','Bulgarian'],['el','Greek'],['lt','Lithuanian'],['lv','Latvian'],['et','Estonian'],['sl','Slovenian'],['ja','Japanese'],['ko','Korean'],['zh-CN','Chinese (Simplified)'],['ar','Arabic']];
 var DEF={target:'pl',source:'auto',prov:'gfree',gkey:'',dkey:'',dproxy:'',theme:'light',font:"Georgia,'Times New Roman',serif",size:19,hintBars:0};
@@ -289,8 +308,8 @@ function showMode(m){
   pdfWrap.style.display=m==='pdf'?'block':'none';
   reflow.style.display=m==='reflow'?'block':'none';
   $('btnFit').style.display=m==='pdf'?'inline-flex':'none';
-  $('btnMinus').innerHTML=m==='pdf'?'Zoom &minus;':'A&minus;';
-  $('btnPlus').innerHTML=m==='pdf'?'Zoom +':'A+';
+  $('btnMinus').innerHTML=m==='pdf'?'<span class="lg">Zoom&nbsp;</span>&minus;':'A&minus;';
+  $('btnPlus').innerHTML=m==='pdf'?'<span class="lg">Zoom&nbsp;</span>+':'A+';
   $('pageLbl').textContent=m==='pdf'?'Page':'Section';
   $('btnPrev').disabled=$('btnNext').disabled=(m===null);
   $('btnToc').disabled=(m===null);
@@ -316,7 +335,7 @@ function openFile(f){
     var u8=new Uint8Array(buf.slice?buf.slice(0,8):buf),ext=(f.name.split('.').pop()||'').toLowerCase();
     var head=String.fromCharCode.apply(null,Array.prototype.slice.call(u8,0,5));
     S.key=f.name+'|'+f.size;S.name=f.name;
-    if(head.indexOf('%PDF')===0||ext==='pdf')return openPdf(buf);
+    if(head.indexOf('%PDF')===0||ext==='pdf'){S.srcFile=f;return openPdf(buf);}
     if(head.indexOf('PK')===0||ext==='epub')return openEpub(buf);
     if(['mobi','azw','azw3','prc'].indexOf(ext)>=0||isMobi(buf))return openMobi(buf);
     throw new Error('Unsupported file type. Use PDF, EPUB or MOBI.');
@@ -333,11 +352,10 @@ function resetViews(){
 var renderToken=0,curTask=null;
 function openPdf(buf){
   return ensurePdf().then(function(lib){
-    var cdn='https://cdn.jsdelivr.net/npm/pdfjs-dist@2.16.105/',loc=function(p){return new URL(p,location.href).href;};
-    return lib.getDocument({data:new Uint8Array(buf),cMapUrl:pdfLocal?loc('lib/cmaps/'):cdn+'cmaps/',cMapPacked:true,standardFontDataUrl:pdfLocal?loc('lib/standard_fonts/'):cdn+'standard_fonts/'}).promise;
+    return lib.getDocument(pdfDocOptions(new Uint8Array(buf),false)).promise;
   }).then(function(doc){
     resetViews();
-    S.type='pdf';S.pdf=doc;S.pdfTotal=doc.numPages;S.pdfPage=1;S.pdfZoom=1;S.noTextWarned=false;
+    S.type='pdf';S.pdf=doc;S.pdfTotal=doc.numPages;S.pdfPage=1;S.pdfZoom=1;S.noTextWarned=false;S.pdfLvl=0;S.safeTried=false;
     var p=loadPos();if(p){S.pdfPage=Math.min(Math.max(1,p.page||1),S.pdfTotal);S.pdfZoom=p.zoom||1;}
     showMode('pdf');setTitle(S.name.replace(/\.pdf$/i,''));
     $('pageNum').max=S.pdfTotal;$('pageTot').textContent='/ '+S.pdfTotal;
@@ -345,31 +363,52 @@ function openPdf(buf){
     return renderPdf();
   });
 }
-function renderPdf(){
-  var token=++renderToken,n=S.pdfPage,doc=S.pdf;
-  $('pageNum').value=n;
-  if(curTask){try{curTask.cancel();}catch(e){}curTask=null;}
+function isBlankCanvas(c){
+  try{
+    var t=document.createElement('canvas');t.width=t.height=32;var x=t.getContext('2d');x.drawImage(c,0,0,32,32);
+    var d=x.getImageData(0,0,32,32).data,i;
+    for(i=0;i<d.length;i+=4){if(d[i+3]>10&&(d[i]<245||d[i+1]<245||d[i+2]<245))return false;}
+    return true;
+  }catch(e){return false;}
+}
+function showPdfError(err){
+  var m=(err&&err.message)?err.message:String(err);
+  pdfWrap.innerHTML='';pdfWrap.style.width='auto';pdfWrap.style.height='auto';
+  var d=document.createElement('div');d.style.cssText='padding:20px;color:#222;font-size:15px;line-height:1.5';
+  d.textContent='This page could not be displayed ('+m+'). It may be too heavy for this device. Try the next page.';
+  pdfWrap.appendChild(d);toast('Page error: '+m,6000);
+}
+function goSafe(){ /* reopen the PDF with the most conservative engine settings */
+  S.safeTried=true;
+  if(!S.srcFile)return Promise.resolve();
+  return readBuf(S.srcFile).then(function(buf){
+    return ensurePdf().then(function(lib){return lib.getDocument(pdfDocOptions(new Uint8Array(buf),true)).promise;});
+  }).then(function(doc){var old=S.pdf;S.pdf=doc;try{old.destroy();}catch(e){}toast('Switched to compatibility mode.',3000);}).catch(function(){});
+}
+function drawPdfPage(token,lvl){
+  var n=S.pdfPage,doc=S.pdf;
   return doc.getPage(n).then(function(page){
-    if(token!==renderToken)return;
+    if(token!==renderToken)return null;
     return page.getTextContent().then(function(tc){return tc;},function(){return {items:[],styles:{}};}).then(function(tc){
-      if(token!==renderToken)return;
+      if(token!==renderToken)return null;
       var hasText=tc.items.some(function(it){return it.str&&/\S/.test(it.str);});
       var availW=Math.max(200,viewer.clientWidth-16),availH=Math.max(200,viewer.clientHeight-16),base=page.getViewport({scale:1});
       var scale=availW/base.width;
-      if(!hasText&&S.pdfZoom===1)scale=Math.min(scale,availH/base.height);
+      if(!hasText&&S.pdfZoom===1)scale=Math.min(scale,availH/base.height); /* image-only page (cover, scan): whole page on screen */
       scale*=S.pdfZoom;
       var vp=page.getViewport({scale:scale});
-      var out=Math.min(window.devicePixelRatio||1,2),maxPx=5e6;
-      if(vp.width*vp.height*out*out>maxPx)out=Math.max(0.75,Math.sqrt(maxPx/(vp.width*vp.height)));
+      var out=lvl>0?1:Math.min(window.devicePixelRatio||1,2),maxPx=lvl>0?1.5e6:5e6;
+      if(vp.width*vp.height*out*out>maxPx)out=Math.max(0.5,Math.sqrt(maxPx/(vp.width*vp.height)));
       var canvas=document.createElement('canvas');
-      canvas.width=Math.floor(vp.width*out);canvas.height=Math.floor(vp.height*out);
+      canvas.width=Math.max(1,Math.floor(vp.width*out));canvas.height=Math.max(1,Math.floor(vp.height*out));
       canvas.style.width=Math.floor(vp.width)+'px';canvas.style.height=Math.floor(vp.height)+'px';
       var ctx=canvas.getContext('2d');
       var task=page.render({canvasContext:ctx,viewport:vp,transform:out!==1?[out,0,0,out,0,0]:null});
       curTask=task;
       return task.promise.then(function(){
-        if(token!==renderToken)return;
+        if(token!==renderToken)return null;
         curTask=null;
+        var blank=!hasText&&isBlankCanvas(canvas);
         var tl=document.createElement('div');tl.className='textLayer';
         tl.style.width=canvas.style.width;tl.style.height=canvas.style.height;
         pdfWrap.innerHTML='';
@@ -378,14 +417,36 @@ function renderPdf(){
         viewer.scrollTop=0;
         savePos();
         if(!hasText){
-          if(n>1&&!S.noTextWarned){S.noTextWarned=true;toast('This page is an image without selectable text, so it cannot be translated.',4500);}
-          return;
+          if(n>1&&!S.noTextWarned&&!blank){S.noTextWarned=true;toast('This page is an image without selectable text, so it cannot be translated.',4500);}
+          return {blank:blank};
         }
         var r=pdfjsLib.renderTextLayer({textContent:tc,container:tl,viewport:vp,textDivs:[],enhanceTextSelection:true});
-        return r&&r.promise;
-      },function(err){if(err&&err.name==='RenderingCancelledException')return;throw err;});
+        return (r&&r.promise?r.promise:Promise.resolve()).then(function(){return {blank:false};});
+      });
     });
   });
+}
+function renderAttempt(token,lvl){
+  return drawPdfPage(token,lvl).then(function(res){
+    if(token!==renderToken||!res)return;
+    if(res.blank&&!S.safeTried){ /* a picture page that came out empty: decoding may have failed silently, try gentler settings */
+      if(lvl===0)return renderAttempt(token,1);
+      return goSafe().then(function(){if(token===renderToken)return renderAttempt(token,1);});
+    }
+    if(!res.blank&&lvl>(S.pdfLvl||0))S.pdfLvl=lvl;
+  },function(err){
+    if(token!==renderToken)return;
+    if(err&&err.name==='RenderingCancelledException')return;
+    if(lvl===0)return renderAttempt(token,1);
+    if(!S.safeTried)return goSafe().then(function(){if(token===renderToken)return renderAttempt(token,1);});
+    showPdfError(err);
+  });
+}
+function renderPdf(){
+  var token=++renderToken;
+  $('pageNum').value=S.pdfPage;
+  if(curTask){try{curTask.cancel();}catch(e){}curTask=null;}
+  return renderAttempt(token,S.pdfLvl||0);
 }
 function pdfGo(n){n=Math.min(Math.max(1,n),S.pdfTotal);if(n===S.pdfPage&&pdfWrap.firstChild)return;S.pdfPage=n;renderPdf();}
 function pdfZoom(z){S.pdfZoom=Math.min(4,Math.max(0.5,z));renderPdf();}
@@ -851,12 +912,15 @@ $('tCopy').onclick=function(){
   document.body.removeChild(ta);
 };
 
-/* ---------- install (PWA) ---------- */
+/* ---------- install (PWA) + diagnostics ---------- */
+var APP_VER='v4';
 var deferredInstall=null;
 window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();deferredInstall=e;$('boxInstall').style.display='block';});
 window.addEventListener('appinstalled',function(){deferredInstall=null;$('boxInstall').style.display='none';toast('App installed',2500);});
 $('btnInstall').onclick=function(){if(!deferredInstall)return;deferredInstall.prompt();deferredInstall=null;$('boxInstall').style.display='none';};
 $('installHint').textContent=/^https?:$/.test(location.protocol)?'No Install button? Use the Chrome menu \u22EE \u2192 Add to Home screen.':'To install the app, open it from an https:// address (for example GitHub Pages), not from a local file.';
+var chromeV=(/Chrome\/(\d+)/.exec(navigator.userAgent)||[])[1]||'?';
+$('diag').textContent='App '+APP_VER+' \u00B7 Chrome '+chromeV+' \u00B7 screen '+window.innerWidth+'\u00D7'+window.innerHeight+(navigator.deviceMemory?' \u00B7 RAM \u2264'+navigator.deviceMemory+' GB':'');
 if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){try{navigator.serviceWorker.register('sw.js').catch(function(){});}catch(e){}}
 /* ---------- init ---------- */
 showMode(null);

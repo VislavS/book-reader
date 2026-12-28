@@ -1,6 +1,6 @@
-/* Book Reader service worker: makes the app (and the PDF engine) work offline.
+/* Book Reader service worker. Keeps the app + PDF engine in the browser cache.
    Change VERSION whenever you upload a new version of the app. */
-var VERSION = 'book-reader-v2';
+var VERSION = 'book-reader-v4';
 var CORE = [
   './', 'index.html', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
